@@ -40,7 +40,7 @@ namespace ValheimVN.Updater
     {
         public const string PluginGuid = "dev.valheim-vn.updater";
         public const string PluginName = "ValheimVN Updater";
-        public const string PluginVersion = "1.3.2";
+        public const string PluginVersion = "1.3.3";
 
         private static ManualLogSource Log;
         private static ConfigEntry<bool> Enabled;
@@ -108,6 +108,7 @@ namespace ValheimVN.Updater
         {
             public string Guid;
             public string Version;
+            public string Changelog;
             public ModStatus Status = ModStatus.Unknown;
         }
 
@@ -129,10 +130,11 @@ namespace ValheimVN.Updater
                 return s;
             }
 
-            public static void Set(string guid, string version, ModStatus status)
+            public static void Set(string guid, string version, ModStatus status, string changelog = null)
             {
                 ModUiState s = Get(guid);
                 if (!string.IsNullOrEmpty(version)) s.Version = version;
+                if (!string.IsNullOrEmpty(changelog)) s.Changelog = changelog;
                 s.Status = status;
                 Notify();
             }
@@ -160,6 +162,7 @@ namespace ValheimVN.Updater
         {
             public string guid;
             public string version;
+            public string changelog;
             public List<ManifestFile> files = new List<ManifestFile>();
         }
 
@@ -189,6 +192,7 @@ namespace ValheimVN.Updater
                 {
                     guid = ExtractString(obj, "guid"),
                     version = ExtractString(obj, "version"),
+                    changelog = ExtractString(obj, "changelog"),
                 };
                 foreach (string fobj in ExtractArrayObjects(obj, "files"))
                 {
@@ -381,6 +385,26 @@ namespace ValheimVN.Updater
             }
         }
 
+        internal static string FriendlyName(string guid)
+        {
+            if (guid == "dev.valheim-vn.personal-chest-ignore") return "Bảo vệ rương riêng tư";
+            if (guid == "dev.valheim-vn.updater") return "Trình cập nhật ValheimVN";
+            return guid;
+        }
+
+        private static string BuildStagedNotice(List<string> stagedMods)
+        {
+            var parts = new List<string>();
+            foreach (string guid in stagedMods)
+            {
+                if (guid == "dev.valheim-vn.updater.patcher") continue;
+                ModUiState s;
+                string cl = (State.Mods.TryGetValue(guid, out s) && !string.IsNullOrEmpty(s.Changelog)) ? s.Changelog : null;
+                parts.Add(cl != null ? FriendlyName(guid) + ": " + cl : FriendlyName(guid) + " đã sẵn sàng");
+            }
+            return parts.Count > 0 ? string.Join(" • ", parts.ToArray()) : "Hệ thống cập nhật";
+        }
+
         private static void BuildReport()
         {
             try
@@ -464,8 +488,7 @@ namespace ValheimVN.Updater
                     return;
                 }
                 Log.LogWarning($"[Enforce] {who}: outdated mods, kicking: {list}");
-                SendNotice(senderPeerId,
-                    "Mod chưa cập nhật: " + list + ". Hãy đóng game và mở lại để áp dụng bản cập nhật, rồi vào lại server.");
+                SendNotice(senderPeerId, "Một số mod chưa cập nhật. Hãy đóng game và mở lại để áp dụng bản cập nhật, rồi vào lại server.");
                 _pendingKicks[senderPeerId] = Time.realtimeSinceStartup + 5f;
             }
             catch (Exception ex)
@@ -645,7 +668,7 @@ namespace ValheimVN.Updater
 
             foreach (ModEntry m in mods)
                 if (m != null && !string.IsNullOrEmpty(m.guid))
-                    State.Set(m.guid, m.version, State.Mods.ContainsKey(m.guid) ? State.Mods[m.guid].Status : ModStatus.Unknown);
+                    State.Set(m.guid, m.version, State.Mods.ContainsKey(m.guid) ? State.Mods[m.guid].Status : ModStatus.Unknown, m.changelog);
 
             var plan = LoadPlan(stagingDir);
             int stagedCount = 0;
@@ -676,10 +699,9 @@ namespace ValheimVN.Updater
                 Log.LogInfo($"UpToDate: {upToDateCount} file(s) current. {stagedCount} update(s) staged - restart the game/server to apply them.");
                 if (UiEnabled)
                 {
-                    string names = string.Join(", ", stagedMods.ToArray());
-                    Toast.Show?.Invoke("Có bản cập nhật mới",
-                        names + " đã sẵn sàng. Khởi động lại game để áp dụng.");
-                    UiOpenPanel?.Invoke(names + " đã sẵn sàng. Hãy đóng game và mở lại để áp dụng.");
+                    string notice = BuildStagedNotice(stagedMods);
+                    Toast.Show?.Invoke("Có bản cập nhật mới", notice + " Hãy đóng game và mở lại để áp dụng.");
+                    UiOpenPanel?.Invoke(notice + " Hãy đóng game và mở lại để áp dụng.");
                 }
             }
             else
@@ -1161,7 +1183,7 @@ namespace ValheimVN.Updater
             Font norseBold = Jotunn.Managers.GUIManager.Instance.NorseBold;
 
             _panel = Jotunn.Managers.GUIManager.Instance.CreateWoodpanel(front,
-                new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-259f, -400f), 470f, 390f, false);
+                new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-259f, -425f), 470f, 440f, false);
             _panel.name = "ValheimVNUpdaterPanel";
 
             Jotunn.Managers.GUIManager.Instance.CreateText("TRÌNH CẬP NHẬT VALHEIMVN", _panel.transform,
@@ -1184,12 +1206,12 @@ namespace ValheimVN.Updater
             _rowsText = rows.GetComponent<Text>();
 
             GameObject checkBtn = Jotunn.Managers.GUIManager.Instance.CreateButton("Kiểm tra cập nhật", _panel.transform,
-                new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(-118f, -322f), 210f, 42f);
+                new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(-118f, 54f), 210f, 42f);
             Button cb = checkBtn.GetComponent<Button>();
             if (cb != null) cb.onClick.AddListener(() => UpdaterPlugin.RequestCheck(this));
 
             GameObject closeBtn = Jotunn.Managers.GUIManager.Instance.CreateButton("Đóng", _panel.transform,
-                new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(118f, -322f), 210f, 42f);
+                new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(118f, 54f), 210f, 42f);
             Button xb = closeBtn.GetComponent<Button>();
             if (xb != null) xb.onClick.AddListener(() =>
             {
@@ -1208,14 +1230,30 @@ namespace ValheimVN.Updater
             RefreshPanel();
         }
 
+        private readonly System.Collections.Generic.List<GameObject> _rowObjs =
+            new System.Collections.Generic.List<GameObject>();
+
         private void RefreshPanel()
         {
             try
             {
-                if (!_built || _rowsText == null) return;
-                var sb = new StringBuilder();
-                foreach (UpdaterPlugin.ModUiState s in UpdaterPlugin.State.Mods.Values)
+                if (!_built || _panel == null) return;
+                foreach (GameObject o in _rowObjs) if (o != null) Destroy(o);
+                _rowObjs.Clear();
+
+                Jotunn.Managers.GUIManager gui = Jotunn.Managers.GUIManager.Instance;
+                Font averia = gui.AveriaSerif;
+                Font averiaBold = gui.AveriaSerifBold;
+                Transform parent = _panel.transform;
+                float y = -122f;
+                int shown = 0;
+                var notes = new System.Collections.Generic.List<string>();
+
+                var mods = new System.Collections.Generic.List<UpdaterPlugin.ModUiState>(UpdaterPlugin.State.Mods.Values);
+                mods.Sort((a, b) => string.Compare(a.Guid, b.Guid, StringComparison.OrdinalIgnoreCase));
+                foreach (UpdaterPlugin.ModUiState s in mods)
                 {
+                    if (s.Guid == "dev.valheim-vn.updater.patcher") continue;
                     string status;
                     switch (s.Status)
                     {
@@ -1226,15 +1264,47 @@ namespace ValheimVN.Updater
                         default: status = "Chưa kiểm tra"; break;
                     }
                     string ver = string.IsNullOrEmpty(s.Version) ? "" : "  v" + s.Version;
-                    sb.AppendLine(s.Guid + ver);
-                    sb.AppendLine("    " + status);
+                    GameObject row = gui.CreateText(
+                        UpdaterPlugin.FriendlyName(s.Guid) + ver + "\n" + status, parent,
+                        new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, y),
+                        averia, 17, BodyText, true, OutlineBlack, 412f, 48f, false);
+                    _rowObjs.Add(row);
+                    y -= 56f;
+                    shown++;
+                    if (s.Status == UpdaterPlugin.ModStatus.Staged && !string.IsNullOrEmpty(s.Changelog))
+                        notes.Add(UpdaterPlugin.FriendlyName(s.Guid) + ": " + s.Changelog);
                 }
-                if (UpdaterPlugin.State.Mods.Count == 0)
-                    sb.AppendLine("Chưa có dữ liệu. Nhấn \"Kiểm tra cập nhật\".");
-                _rowsText.text = sb.ToString();
+
+                if (shown == 0)
+                {
+                    GameObject empty = gui.CreateText("Chưa có dữ liệu. Nhấn \"Kiểm tra cập nhật\".", parent,
+                        new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, y),
+                        averia, 16, BodyText, true, OutlineBlack, 412f, 28f, false);
+                    _rowObjs.Add(empty);
+                    y -= 56f;
+                }
+
+                if (notes.Count > 0)
+                {
+                    y -= 6f;
+                    GameObject head = gui.CreateText("GHI CHÚ PHIÊN BẢN", parent,
+                        new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, y),
+                        averiaBold, 15, GoldText, true, OutlineBlack, 412f, 26f, false);
+                    _rowObjs.Add(head);
+                    y -= 30f;
+                    foreach (string note in notes)
+                    {
+                        GameObject noteGo = gui.CreateText("• " + note, parent,
+                            new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, y),
+                            averia, 16, BodyText, true, OutlineBlack, 412f, 52f, true);
+                        _rowObjs.Add(noteGo);
+                        y -= 56f;
+                    }
+                }
+
                 if (_footerText != null)
                 {
-                    _footerText.text = "github.com/shacalacza/valheim-vn-mods · Kiểm tra cuối: "
+                    _footerText.text = "Kiểm tra cuối: "
                         + (UpdaterPlugin.State.LastCheck == DateTime.MinValue
                             ? "chưa có"
                             : UpdaterPlugin.State.LastCheck.ToString("dd/MM/yyyy HH:mm"));
