@@ -11,19 +11,19 @@
           "path": "BepInEx/plugins/PersonalChestIgnore/PersonalChestIgnore.dll",
           "sha256": "7c5cffa3022d48722fab0cc1527e45233b2db5a5335819f2bfe13ae1fcbeae19",
           "size": 17408,
-          "url": "https://github.com/shacalacza/valheim-vn-mods/releases/download/core-2026.12.15-0047/PersonalChestIgnore.dll"
+          "url": "https://github.com/shacalacza/valheim-vn-mods/releases/download/core-2026.12.15-0059/PersonalChestIgnore.dll"
         }
       ]
     },
     {
       "guid": "dev.valheim-vn.updater",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "files": [
         {
           "path": "BepInEx/plugins/ValheimVNUpdater/ValheimVN.Updater.dll",
-          "sha256": "0b30cc93b9ae456a1f97c680ee68fb0c30128543494ce9ad0bb07496090afa27",
-          "size": 17408,
-          "url": "https://github.com/shacalacza/valheim-vn-mods/releases/download/core-2026.12.15-0047/ValheimVN.Updater.dll"
+          "sha256": "0d47b060088d7e71226f9be850fe51c9d24ff551aab8150fffab10dda4c9df7c",
+          "size": 27648,
+          "url": "https://github.com/shacalacza/valheim-vn-mods/releases/download/core-2026.12.15-0059/ValheimVN.Updater.dll"
         }
       ]
     },
@@ -35,7 +35,7 @@
           "path": "BepInEx/patchers/ValheimVNUpdater.Patcher.dll",
           "sha256": "bbdbfd0c912414717ebba582de2461c5d5b493c4ff758273194af17cea1ab799",
           "size": 9216,
-          "url": "https://github.com/shacalacza/valheim-vn-mods/releases/download/core-2026.12.15-0047/ValheimVNUpdater.Patcher.dll"
+          "url": "https://github.com/shacalacza/valheim-vn-mods/releases/download/core-2026.12.15-0059/ValheimVNUpdater.Patcher.dll"
         }
       ]
     }
