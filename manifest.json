@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "kill_switch": false,
+  "channel": "stable",
+  "mods": [
+    {
+      "guid": "dev.valheim-vn.personal-chest-ignore",
+      "version": "1.1.0",
+      "files": [
+        {
+          "path": "BepInEx/plugins/PersonalChestIgnore/PersonalChestIgnore.dll",
+          "sha256": "7c5cffa3022d48722fab0cc1527e45233b2db5a5335819f2bfe13ae1fcbeae19",
+          "size": 17408,
+          "url": "https://github.com/shacalacza/valheim-vn-mods/releases/download/core-2026.12.14/PersonalChestIgnore.dll"
+        }
+      ]
+    }
+  ]
+}
