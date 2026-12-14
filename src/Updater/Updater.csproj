@@ -37,6 +37,10 @@
       <HintPath>G:\Games\AnkerGames\Games\Valheim-695\Valheim\valheim_Data\Managed\UnityEngine.TextRenderingModule.dll</HintPath>
       <Private>false</Private>
     </Reference>
+    <Reference Include="Jotunn">
+      <HintPath>G:\Games\AnkerGames\Games\Valheim-695\Valheim\BepInEx\plugins\Jotunn\Jotunn.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
     <Reference Include="assembly_valheim">
       <HintPath>G:\Games\AnkerGames\Games\Valheim-695\Valheim\valheim_Data\Managed\assembly_valheim.dll</HintPath>
       <Private>false</Private>
