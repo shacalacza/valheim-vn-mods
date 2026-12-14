@@ -40,7 +40,7 @@ namespace ValheimVN.Updater
     {
         public const string PluginGuid = "dev.valheim-vn.updater";
         public const string PluginName = "ValheimVN Updater";
-        public const string PluginVersion = "1.1.2";
+        public const string PluginVersion = "1.2.0";
 
         private static ManualLogSource Log;
         private static ConfigEntry<bool> Enabled;
@@ -710,27 +710,22 @@ namespace ValheimVN.Updater
     }
 
     // ----------------------------------------------------------------------
-    // In-game UI (client only): Valheim-style toast + F8 status panel.
+    // In-game UI (client only): native Valheim message toasts + F8 status
+    // panel built from Jotunn GUIManager wood panels and the game's own
+    // Averia/Norse fonts (same approach as OdinStorageUIEnhanced).
     // Never built on a dedicated server (no local player there); any UI
     // failure is swallowed so it can never break the update logic.
     // ----------------------------------------------------------------------
     public class UpdaterUI : MonoBehaviour
     {
-        private static readonly Color PanelBg = new Color(0.10f, 0.09f, 0.07f, 0.92f);
-        private static readonly Color PanelBorder = new Color(0.62f, 0.52f, 0.34f, 0.95f);
         private static readonly Color GoldText = new Color(0.93f, 0.78f, 0.48f, 1f);
         private static readonly Color BodyText = new Color(0.94f, 0.91f, 0.85f, 1f);
         private static readonly Color DimText = new Color(0.72f, 0.70f, 0.64f, 1f);
+        private static readonly Color OutlineBlack = new Color(0f, 0f, 0f, 0.9f);
 
-        private GameObject _root;
         private GameObject _panel;
-        private GameObject _toast;
-        private Text _toastTitle;
-        private Text _toastBody;
-        private CanvasGroup _toastGroup;
         private Text _rowsText;
         private Text _footerText;
-        private float _toastTimer;
         private bool _built;
         private bool _panelOpen;
         private string _pendingTitle;
@@ -748,30 +743,32 @@ namespace ValheimVN.Updater
             try
             {
                 if (!UpdaterPlugin.UiEnabled) return;
+
+                // Flush a queued toast as soon as a player exists.
+                if (_pendingTitle != null && Player.m_localPlayer != null)
+                {
+                    string t = _pendingTitle, b = _pendingBody;
+                    _pendingTitle = null; _pendingBody = null;
+                    ShowToastNow(t, b);
+                }
+
                 if (!_built)
                 {
                     if (Player.m_localPlayer == null) return; // dedicated server: never build
-                    BuildUi();
+                    if (Jotunn.Managers.GUIManager.Instance == null
+                        || Jotunn.Managers.GUIManager.CustomGUIFront == null)
+                        return; // Jotunn GUI canvas not ready yet; retry next frame
+                    BuildPanel();
                     _built = true;
-                    if (_pendingTitle != null)
-                    {
-                        string t = _pendingTitle, b = _pendingBody;
-                        _pendingTitle = null; _pendingBody = null;
-                        ShowToast(t, b);
-                    }
+                    return;
                 }
+
                 if (F8Pressed())
                 {
                     _panelOpen = !_panelOpen;
                     if (_panel != null) _panel.SetActive(_panelOpen);
+                    try { Jotunn.Managers.GUIManager.BlockInput(_panelOpen); } catch { }
                     if (_panelOpen) RefreshPanel();
-                }
-                if (_toastTimer > 0f && _toastGroup != null)
-                {
-                    _toastTimer -= Time.unscaledDeltaTime;
-                    float a = _toastTimer < 1f ? Mathf.Max(0f, _toastTimer) : 1f;
-                    _toastGroup.alpha = a;
-                    if (_toastTimer <= 0f && _toast != null) _toast.SetActive(false);
                 }
             }
             catch { }
@@ -781,6 +778,37 @@ namespace ValheimVN.Updater
         {
             UpdaterPlugin.State.Changed -= RefreshPanel;
             UpdaterPlugin.Toast.Show = null;
+            if (_panelOpen)
+            {
+                try { Jotunn.Managers.GUIManager.BlockInput(false); } catch { }
+            }
+        }
+
+        private void ShowToast(string title, string body)
+        {
+            try
+            {
+                if (!UpdaterPlugin.UiEnabled) return;
+                if (Player.m_localPlayer == null)
+                {
+                    _pendingTitle = title;
+                    _pendingBody = body;
+                    return;
+                }
+                ShowToastNow(title, body);
+            }
+            catch { }
+        }
+
+        private static void ShowToastNow(string title, string body)
+        {
+            try
+            {
+                Player lp = Player.m_localPlayer;
+                if (lp == null) return;
+                lp.Message(MessageHud.MessageType.Center, title + "\n" + body, 0, null, false);
+            }
+            catch { }
         }
 
         private static bool F8Pressed()
@@ -798,10 +826,9 @@ namespace ValheimVN.Updater
                     _legacyTried = true;
                     foreach (System.Reflection.Assembly asm in AppDomain.CurrentDomain.GetAssemblies())
                     {
-                        System.Type t = asm.GetType("UnityEngine.Input");
+                        Type t = asm.GetType("UnityEngine.Input");
                         if (t == null) continue;
-                        _legacyGetKeyDown = t.GetMethod("GetKeyDown",
-                            new[] { typeof(KeyCode) });
+                        _legacyGetKeyDown = t.GetMethod("GetKeyDown", new[] { typeof(KeyCode) });
                         if (_legacyGetKeyDown != null) break;
                     }
                 }
@@ -815,76 +842,48 @@ namespace ValheimVN.Updater
             return false;
         }
 
-        private void ShowToast(string title, string body)
+        private void BuildPanel()
         {
-            try
+            Transform front = Jotunn.Managers.GUIManager.CustomGUIFront.transform;
+            Font averia = Jotunn.Managers.GUIManager.Instance.AveriaSerif;
+            Font averiaBold = Jotunn.Managers.GUIManager.Instance.AveriaSerifBold;
+            Font norseBold = Jotunn.Managers.GUIManager.Instance.NorseBold;
+
+            _panel = Jotunn.Managers.GUIManager.Instance.CreateWoodpanel(front,
+                new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-24f, -140f), 470f, 390f, false);
+            _panel.name = "ValheimVNUpdaterPanel";
+
+            Jotunn.Managers.GUIManager.Instance.CreateText("TRÌNH CẬP NHẬT VALHEIMVN", _panel.transform,
+                new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -34f),
+                norseBold, 24, GoldText, true, OutlineBlack, 430f, 38f, false);
+            Jotunn.Managers.GUIManager.Instance.CreateText("Các mod tự phát triển (dev.valheim-vn.*)", _panel.transform,
+                new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -62f),
+                averia, 15, DimText, true, OutlineBlack, 430f, 24f, false);
+
+            GameObject rows = Jotunn.Managers.GUIManager.Instance.CreateText("", _panel.transform,
+                new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -86f),
+                averia, 17, BodyText, true, OutlineBlack, 422f, 190f, true);
+            _rowsText = rows.GetComponent<Text>();
+
+            GameObject checkBtn = Jotunn.Managers.GUIManager.Instance.CreateButton("Kiểm tra cập nhật", _panel.transform,
+                new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(-118f, -322f), 210f, 42f);
+            Button cb = checkBtn.GetComponent<Button>();
+            if (cb != null) cb.onClick.AddListener(() => UpdaterPlugin.RequestCheck(this));
+
+            GameObject closeBtn = Jotunn.Managers.GUIManager.Instance.CreateButton("Đóng", _panel.transform,
+                new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(118f, -322f), 210f, 42f);
+            Button xb = closeBtn.GetComponent<Button>();
+            if (xb != null) xb.onClick.AddListener(() =>
             {
-                if (!UpdaterPlugin.UiEnabled) return;
-                if (!_built)
-                {
-                    // Fired while still in the menu (check runs at startup,
-                    // UI only exists once the player spawns): queue it.
-                    _pendingTitle = title;
-                    _pendingBody = body;
-                    return;
-                }
-                _toastTitle.text = title;
-                _toastBody.text = body;
-                _toast.SetActive(true);
-                _toastGroup.alpha = 1f;
-                _toastTimer = 12f;
-            }
-            catch { }
-        }
+                _panelOpen = false;
+                _panel.SetActive(false);
+                try { Jotunn.Managers.GUIManager.BlockInput(false); } catch { }
+            });
 
-        private void BuildUi()
-        {
-            EnsureEventSystem();
-            _root = new GameObject("ValheimVNUpdaterUI");
-            DontDestroyOnLoad(_root);
-
-            Canvas canvas = _root.AddComponent<Canvas>();
-            canvas.renderMode = RenderMode.ScreenSpaceOverlay;
-            canvas.sortingOrder = 5000;
-            CanvasScaler scaler = _root.AddComponent<CanvasScaler>();
-            scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
-            scaler.referenceResolution = new Vector2(1920f, 1080f);
-            _root.AddComponent<GraphicRaycaster>();
-
-            Font font = Font.CreateDynamicFontFromOSFont(new[] { "Arial", "Segoe UI" }, 16);
-
-            // --- Toast (bottom center, above hotbar) ---
-            _toast = MakeBox(_root.transform, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f),
-                new Vector2(0f, 150f), new Vector2(560f, 92f));
-            _toastGroup = _toast.AddComponent<CanvasGroup>();
-            _toastTitle = MakeText(_toast.transform, font, 19, GoldText, TextAnchor.MiddleCenter,
-                new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -6f), new Vector2(520f, 34f));
-            _toastBody = MakeText(_toast.transform, font, 16, BodyText, TextAnchor.MiddleCenter,
-                new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -44f), new Vector2(520f, 44f));
-            _toastBody.horizontalOverflow = HorizontalWrapMode.Wrap;
-            _toast.SetActive(false);
-
-            // --- Status panel (F8) ---
-            _panel = MakeBox(_root.transform, new Vector2(1f, 0.5f), new Vector2(1f, 0.5f),
-                new Vector2(-24f, 0f), new Vector2(460f, 380f));
-            Text title = MakeText(_panel.transform, font, 22, GoldText, TextAnchor.MiddleCenter,
-                new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -14f), new Vector2(420f, 36f));
-            title.text = "TRÌNH CẬP NHẬT VALHEIMVN";
-            Text subtitle = MakeText(_panel.transform, font, 14, DimText, TextAnchor.MiddleCenter,
-                new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -44f), new Vector2(420f, 24f));
-            subtitle.text = "Các mod tự phát triển (dev.valheim-vn.*)";
-
-            _rowsText = MakeText(_panel.transform, font, 16, BodyText, TextAnchor.UpperLeft,
-                new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -120f), new Vector2(412f, 180f));
-            _rowsText.horizontalOverflow = HorizontalWrapMode.Wrap;
-
-            MakeButton(_panel.transform, font, "Kiểm tra cập nhật", new Vector2(-118f, -318f),
-                () => UpdaterPlugin.RequestCheck(this));
-            MakeButton(_panel.transform, font, "Đóng", new Vector2(118f, -318f),
-                () => { _panelOpen = false; _panel.SetActive(false); });
-
-            _footerText = MakeText(_panel.transform, font, 13, DimText, TextAnchor.MiddleCenter,
-                new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 16f), new Vector2(420f, 24f));
+            GameObject footer = Jotunn.Managers.GUIManager.Instance.CreateText("", _panel.transform,
+                new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 18f),
+                averia, 13, DimText, true, OutlineBlack, 420f, 24f, false);
+            _footerText = footer.GetComponent<Text>();
 
             _panel.SetActive(false);
             UpdaterPlugin.State.Changed += RefreshPanel;
@@ -915,88 +914,15 @@ namespace ValheimVN.Updater
                 if (UpdaterPlugin.State.Mods.Count == 0)
                     sb.AppendLine("Chưa có dữ liệu. Nhấn \"Kiểm tra cập nhật\".");
                 _rowsText.text = sb.ToString();
-                _footerText.text = "github.com/shacalacza/valheim-vn-mods · Kiểm tra cuối: "
-                    + (UpdaterPlugin.State.LastCheck == DateTime.MinValue
-                        ? "chưa có"
-                        : UpdaterPlugin.State.LastCheck.ToString("dd/MM/yyyy HH:mm"));
+                if (_footerText != null)
+                {
+                    _footerText.text = "github.com/shacalacza/valheim-vn-mods · Kiểm tra cuối: "
+                        + (UpdaterPlugin.State.LastCheck == DateTime.MinValue
+                            ? "chưa có"
+                            : UpdaterPlugin.State.LastCheck.ToString("dd/MM/yyyy HH:mm"));
+                }
             }
             catch { }
-        }
-
-        private static void EnsureEventSystem()
-        {
-            try
-            {
-                if (UnityEngine.Object.FindObjectOfType<UnityEngine.EventSystems.EventSystem>() != null) return;
-                var go = new GameObject("ValheimVN EventSystem");
-                go.AddComponent<UnityEngine.EventSystems.EventSystem>();
-                go.AddComponent<UnityEngine.EventSystems.StandaloneInputModule>();
-            }
-            catch { }
-        }
-
-        // Returns the BORDER root: toggling it hides border + inner + children.
-        private static GameObject MakeBox(Transform parent, Vector2 anchorMin, Vector2 anchorMax,
-            Vector2 anchoredPos, Vector2 size)
-        {
-            var border = new GameObject("Box");
-            border.transform.SetParent(parent, false);
-            var brt = border.AddComponent<RectTransform>();
-            brt.anchorMin = anchorMin; brt.anchorMax = anchorMax;
-            brt.pivot = new Vector2(0.5f, 0.5f);
-            brt.anchoredPosition = anchoredPos;
-            brt.sizeDelta = size;
-            Image bimg = border.AddComponent<Image>();
-            bimg.color = PanelBorder;
-
-            var inner = new GameObject("Inner");
-            inner.transform.SetParent(border.transform, false);
-            var irt = inner.AddComponent<RectTransform>();
-            irt.anchorMin = Vector2.zero; irt.anchorMax = Vector2.one;
-            irt.offsetMin = new Vector2(2f, 2f);
-            irt.offsetMax = new Vector2(-2f, -2f);
-            Image iimg = inner.AddComponent<Image>();
-            iimg.color = PanelBg;
-            return border;
-        }
-
-        private static Text MakeText(Transform parent, Font font, int size, Color color,
-            TextAnchor align, Vector2 anchorMin, Vector2 anchorMax, Vector2 anchoredPos, Vector2 sizeDelta)
-        {
-            var go = new GameObject("Text");
-            go.transform.SetParent(parent, false);
-            var rt = go.AddComponent<RectTransform>();
-            rt.anchorMin = anchorMin; rt.anchorMax = anchorMax;
-            rt.pivot = new Vector2(0.5f, 1f);
-            rt.anchoredPosition = anchoredPos;
-            rt.sizeDelta = sizeDelta;
-            Text t = go.AddComponent<Text>();
-            t.font = font;
-            t.fontSize = size;
-            t.fontStyle = FontStyle.Bold;
-            t.color = color;
-            t.alignment = align;
-            return t;
-        }
-
-        private static void MakeButton(Transform parent, Font font, string label, Vector2 anchoredPos, UnityAction onClick)
-        {
-            var go = new GameObject("Button");
-            go.transform.SetParent(parent, false);
-            var rt = go.AddComponent<RectTransform>();
-            rt.anchorMin = new Vector2(0.5f, 1f); rt.anchorMax = new Vector2(0.5f, 1f);
-            rt.pivot = new Vector2(0.5f, 1f);
-            rt.anchoredPosition = anchoredPos;
-            rt.sizeDelta = new Vector2(200f, 40f);
-            Image img = go.AddComponent<Image>();
-            img.color = new Color(0.22f, 0.18f, 0.12f, 0.95f);
-            Button btn = go.AddComponent<Button>();
-            btn.targetGraphic = img;
-            btn.onClick.AddListener(onClick);
-            Text t = MakeText(go.transform, font, 16, GoldText, TextAnchor.MiddleCenter,
-                new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(190f, 36f));
-            t.text = label;
-            t.raycastTarget = false;
         }
     }
 }
