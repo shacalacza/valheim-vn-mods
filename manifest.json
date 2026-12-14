@@ -6,36 +6,39 @@
     {
       "guid": "dev.valheim-vn.personal-chest-ignore",
       "version": "1.1.0",
+      "changelog": "R\u01b0\u01a1ng ri\u00eang t\u01b0 \u0111\u01b0\u1ee3c b\u1ea3o v\u1ec7 ho\u00e0n to\u00e0n kh\u1ecfi terminal v\u00e0 t\u1ef1 \u0111\u1ed9ng ho\u00e1.",
       "files": [
         {
           "path": "BepInEx/plugins/PersonalChestIgnore/PersonalChestIgnore.dll",
           "sha256": "7c5cffa3022d48722fab0cc1527e45233b2db5a5335819f2bfe13ae1fcbeae19",
           "size": 17408,
-          "url": "https://github.com/shacalacza/valheim-vn-mods/releases/download/core-2026.12.15-0134/PersonalChestIgnore.dll"
+          "url": "https://github.com/shacalacza/valheim-vn-mods/releases/download/core-2026.12.15-0142/PersonalChestIgnore.dll"
         }
       ]
     },
     {
       "guid": "dev.valheim-vn.updater",
-      "version": "1.3.2",
+      "version": "1.3.3",
+      "changelog": "B\u1ea3ng c\u1eadp nh\u1eadt ti\u1ebfng Vi\u1ec7t v\u1edbi ghi ch\u00fa phi\u00ean b\u1ea3n ng\u1eafn g\u1ecdn.",
       "files": [
         {
           "path": "BepInEx/plugins/ValheimVNUpdater/ValheimVN.Updater.dll",
-          "sha256": "bef436ac09b53c99a7feb8c02621f93211450852449c4078102f9723e53b534e",
-          "size": 36864,
-          "url": "https://github.com/shacalacza/valheim-vn-mods/releases/download/core-2026.12.15-0134/ValheimVN.Updater.dll"
+          "sha256": "81152a05a0b5b988ce77c3e4df3583d178ffb363dd0c12819b698d5c1d48424d",
+          "size": 38400,
+          "url": "https://github.com/shacalacza/valheim-vn-mods/releases/download/core-2026.12.15-0142/ValheimVN.Updater.dll"
         }
       ]
     },
     {
       "guid": "dev.valheim-vn.updater.patcher",
       "version": "1.0.0",
+      "changelog": "\u00c1p d\u1ee5ng c\u1eadp nh\u1eadt an to\u00e0n khi kh\u1edfi \u0111\u1ed9ng game.",
       "files": [
         {
           "path": "BepInEx/patchers/ValheimVNUpdater.Patcher.dll",
           "sha256": "bbdbfd0c912414717ebba582de2461c5d5b493c4ff758273194af17cea1ab799",
           "size": 9216,
-          "url": "https://github.com/shacalacza/valheim-vn-mods/releases/download/core-2026.12.15-0134/ValheimVNUpdater.Patcher.dll"
+          "url": "https://github.com/shacalacza/valheim-vn-mods/releases/download/core-2026.12.15-0142/ValheimVNUpdater.Patcher.dll"
         }
       ]
     }
