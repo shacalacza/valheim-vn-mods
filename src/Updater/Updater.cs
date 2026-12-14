@@ -40,7 +40,7 @@ namespace ValheimVN.Updater
     {
         public const string PluginGuid = "dev.valheim-vn.updater";
         public const string PluginName = "ValheimVN Updater";
-        public const string PluginVersion = "1.3.1";
+        public const string PluginVersion = "1.3.2";
 
         private static ManualLogSource Log;
         private static ConfigEntry<bool> Enabled;
@@ -1161,7 +1161,7 @@ namespace ValheimVN.Updater
             Font norseBold = Jotunn.Managers.GUIManager.Instance.NorseBold;
 
             _panel = Jotunn.Managers.GUIManager.Instance.CreateWoodpanel(front,
-                new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-24f, -140f), 470f, 390f, false);
+                new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-259f, -400f), 470f, 390f, false);
             _panel.name = "ValheimVNUpdaterPanel";
 
             Jotunn.Managers.GUIManager.Instance.CreateText("TRÌNH CẬP NHẬT VALHEIMVN", _panel.transform,
