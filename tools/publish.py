@@ -25,7 +25,7 @@ MODS = [
     },
     {
         "guid": "dev.valheim-vn.updater",
-        "version": "1.3.0",
+        "version": "1.3.1",
         "dll": BASE + r"\ValheimVNUpdater\Updater\bin\Release\netstandard2.1\ValheimVN.Updater.dll",
         "target": "BepInEx/plugins/ValheimVNUpdater/ValheimVN.Updater.dll",
         "asset": "ValheimVN.Updater.dll",
