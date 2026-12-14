@@ -3,6 +3,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.IO;
 using System.Security.Cryptography;
+using System.Text;
 using BepInEx;
 using BepInEx.Configuration;
 using BepInEx.Logging;
@@ -30,12 +31,16 @@ namespace ValheimVN.Updater
     // UI (client only, Vietnamese, Valheim style):
     //  - toast notification when updates are staged / applied,
     //  - F8 status panel listing each managed mod and its state.
+    //
+    // 1.1.1: hand-rolled manifest/plan parser (JsonUtility silently
+    // returned empty DTOs for nested private classes) and panel root
+    // toggling (border-only boxes were visible when hidden).
     [BepInPlugin(PluginGuid, PluginName, PluginVersion)]
     public class UpdaterPlugin : BaseUnityPlugin
     {
         public const string PluginGuid = "dev.valheim-vn.updater";
         public const string PluginName = "ValheimVN Updater";
-        public const string PluginVersion = "1.1.0";
+        public const string PluginVersion = "1.1.1";
 
         private static ManualLogSource Log;
         private static ConfigEntry<bool> Enabled;
@@ -132,27 +137,17 @@ namespace ValheimVN.Updater
         }
 
         // ------------------------------------------------------------------
-        // Manifest DTOs (JsonUtility)
+        // Manifest / plan data (hand-parsed; see ParseManifest)
         // ------------------------------------------------------------------
 
-        [Serializable]
-        private class Manifest
-        {
-            public int schema;
-            public bool kill_switch;
-            public ModEntry[] mods;
-        }
-
-        [Serializable]
-        private class ModEntry
+        internal class ModEntry
         {
             public string guid;
             public string version;
-            public ManifestFile[] files;
+            public List<ManifestFile> files = new List<ManifestFile>();
         }
 
-        [Serializable]
-        private class ManifestFile
+        internal class ManifestFile
         {
             public string path;
             public string sha256;
@@ -160,18 +155,150 @@ namespace ValheimVN.Updater
             public string url;
         }
 
-        [Serializable]
-        private class PlanFile
-        {
-            public PlanEntry[] files;
-        }
-
-        [Serializable]
-        private class PlanEntry
+        internal class PlanEntry
         {
             public string target;   // relative to BepInEx root, '/' separators
             public string staged;   // file name inside staging dir
             public string sha256;
+        }
+
+        internal static List<ModEntry> ParseManifest(string json, out int schema, out bool killSwitch)
+        {
+            schema = ExtractInt(json, "schema", -1);
+            killSwitch = ExtractBool(json, "kill_switch", false);
+            var mods = new List<ModEntry>();
+            foreach (string obj in ExtractArrayObjects(json, "mods"))
+            {
+                var mod = new ModEntry
+                {
+                    guid = ExtractString(obj, "guid"),
+                    version = ExtractString(obj, "version"),
+                };
+                foreach (string fobj in ExtractArrayObjects(obj, "files"))
+                {
+                    mod.files.Add(new ManifestFile
+                    {
+                        path = ExtractString(fobj, "path"),
+                        sha256 = ExtractString(fobj, "sha256"),
+                        size = ExtractLong(fobj, "size", -1),
+                        url = ExtractString(fobj, "url"),
+                    });
+                }
+                mods.Add(mod);
+            }
+            return mods;
+        }
+
+        // Returns the top-level object substrings of the array named arrayKey.
+        internal static List<string> ExtractArrayObjects(string json, string arrayKey)
+        {
+            var result = new List<string>();
+            if (string.IsNullOrEmpty(json)) return result;
+            int keyIdx = json.IndexOf("\"" + arrayKey + "\"", StringComparison.Ordinal);
+            int arrStart = keyIdx >= 0 ? json.IndexOf('[', keyIdx) : json.IndexOf('[', 0);
+            if (arrStart < 0) return result;
+            int depth = 0;
+            int objStart = -1;
+            bool inStr = false;
+            for (int i = arrStart; i < json.Length; i++)
+            {
+                char c = json[i];
+                if (inStr)
+                {
+                    if (c == '\\') i++;
+                    else if (c == '"') inStr = false;
+                    continue;
+                }
+                if (c == '"') { inStr = true; continue; }
+                if (c == '{')
+                {
+                    if (depth == 0) objStart = i;
+                    depth++;
+                }
+                else if (c == '}')
+                {
+                    depth--;
+                    if (depth == 0 && objStart >= 0)
+                    {
+                        result.Add(json.Substring(objStart, i - objStart + 1));
+                        objStart = -1;
+                    }
+                }
+                else if (c == ']' && depth == 0)
+                {
+                    break;
+                }
+            }
+            return result;
+        }
+
+        internal static string ExtractString(string obj, string key)
+        {
+            if (obj == null) return null;
+            string pat = "\"" + key + "\"";
+            int i = obj.IndexOf(pat, StringComparison.Ordinal);
+            if (i < 0) return null;
+            int colon = obj.IndexOf(':', i + pat.Length);
+            if (colon < 0) return null;
+            int q1 = obj.IndexOf('"', colon);
+            if (q1 < 0) return null;
+            var sb = new StringBuilder();
+            for (int p = q1 + 1; p < obj.Length; p++)
+            {
+                char c = obj[p];
+                if (c == '\\' && p + 1 < obj.Length)
+                {
+                    char n = obj[++p];
+                    sb.Append(n == 'n' ? '\n' : n == 't' ? '\t' : n == 'r' ? '\r' : n);
+                }
+                else if (c == '"')
+                {
+                    return sb.ToString();
+                }
+                else
+                {
+                    sb.Append(c);
+                }
+            }
+            return null;
+        }
+
+        private static int ExtractInt(string obj, string key, int fallback)
+        {
+            long v = ExtractLong(obj, key, fallback);
+            return v < int.MinValue || v > int.MaxValue ? fallback : (int)v;
+        }
+
+        private static long ExtractLong(string obj, string key, long fallback)
+        {
+            if (obj == null) return fallback;
+            string pat = "\"" + key + "\"";
+            int i = obj.IndexOf(pat, StringComparison.Ordinal);
+            if (i < 0) return fallback;
+            int colon = obj.IndexOf(':', i + pat.Length);
+            if (colon < 0) return fallback;
+            int p = colon + 1;
+            while (p < obj.Length && char.IsWhiteSpace(obj[p])) p++;
+            int start = p;
+            if (p < obj.Length && obj[p] == '-') p++;
+            while (p < obj.Length && char.IsDigit(obj[p])) p++;
+            if (p == start) return fallback;
+            long v;
+            return long.TryParse(obj.Substring(start, p - start), out v) ? v : fallback;
+        }
+
+        private static bool ExtractBool(string obj, string key, bool fallback)
+        {
+            if (obj == null) return fallback;
+            string pat = "\"" + key + "\"";
+            int i = obj.IndexOf(pat, StringComparison.Ordinal);
+            if (i < 0) return fallback;
+            int colon = obj.IndexOf(':', i + pat.Length);
+            if (colon < 0) return fallback;
+            string rest = obj.Substring(colon + 1).TrimStart();
+            if (rest.StartsWith("true", StringComparison.OrdinalIgnoreCase)) return true;
+            if (rest.StartsWith("false", StringComparison.OrdinalIgnoreCase)) return false;
+            return fallback;
         }
 
         // ------------------------------------------------------------------
@@ -213,17 +340,19 @@ namespace ValheimVN.Updater
             Log.LogInfo("Checking for updates...");
             string manifestJson = null;
             yield return Fetch(ManifestUrl.Value, ManifestTimeoutSec,
-                bytes => manifestJson = bytes == null ? null : System.Text.Encoding.UTF8.GetString(bytes));
+                bytes => manifestJson = bytes == null ? null : Encoding.UTF8.GetString(bytes));
             if (manifestJson == null)
             {
                 Log.LogWarning("Manifest fetch failed; continuing with installed mods.");
                 yield break;
             }
 
-            Manifest manifest;
+            List<ModEntry> mods;
+            int schema;
+            bool killSwitch;
             try
             {
-                manifest = JsonUtility.FromJson<Manifest>(manifestJson);
+                mods = ParseManifest(manifestJson, out schema, out killSwitch);
             }
             catch (Exception ex)
             {
@@ -231,23 +360,23 @@ namespace ValheimVN.Updater
                 yield break;
             }
 
-            if (manifest == null || manifest.schema != 1)
+            if (schema != 1)
             {
-                Log.LogWarning($"Unsupported manifest schema ({manifest?.schema}); skipping update check.");
+                Log.LogWarning($"Unsupported manifest schema ({schema}); skipping update check.");
                 yield break;
             }
-            if (manifest.kill_switch)
+            if (killSwitch)
             {
                 Log.LogInfo("Manifest kill_switch is ON; updates disabled.");
                 yield break;
             }
-            if (manifest.mods == null || manifest.mods.Length == 0)
+            if (mods == null || mods.Count == 0)
             {
-                Log.LogInfo("Manifest has no mods; nothing to do.");
+                Log.LogWarning($"Manifest contained no mods (bytes={manifestJson.Length}); skipping.");
                 yield break;
             }
 
-            foreach (ModEntry m in manifest.mods)
+            foreach (ModEntry m in mods)
                 if (m != null && !string.IsNullOrEmpty(m.guid))
                     State.Set(m.guid, m.version, State.Mods.ContainsKey(m.guid) ? State.Mods[m.guid].Status : ModStatus.Unknown);
 
@@ -256,7 +385,7 @@ namespace ValheimVN.Updater
             int upToDateCount = 0;
             var stagedMods = new List<string>();
 
-            foreach (ModEntry mod in manifest.mods)
+            foreach (ModEntry mod in mods)
             {
                 if (mod == null || mod.files == null) continue;
                 foreach (ManifestFile file in mod.files)
@@ -532,8 +661,16 @@ namespace ValheimVN.Updater
                 string path = Path.Combine(stagingDir, "plan.json");
                 if (File.Exists(path))
                 {
-                    PlanFile pf = JsonUtility.FromJson<PlanFile>(File.ReadAllText(path));
-                    if (pf != null && pf.files != null) list.AddRange(pf.files);
+                    string json = File.ReadAllText(path);
+                    foreach (string obj in ExtractArrayObjects(json, "files"))
+                    {
+                        list.Add(new PlanEntry
+                        {
+                            target = ExtractString(obj, "target"),
+                            staged = ExtractString(obj, "staged"),
+                            sha256 = ExtractString(obj, "sha256"),
+                        });
+                    }
                 }
             }
             catch { }
@@ -551,13 +688,24 @@ namespace ValheimVN.Updater
                     if (File.Exists(path)) File.Delete(path);
                     return;
                 }
-                var pf = new PlanFile { files = plan.ToArray() };
-                File.WriteAllText(path, JsonUtility.ToJson(pf));
+                var parts = new List<string>();
+                foreach (PlanEntry e in plan)
+                {
+                    parts.Add("    { \"target\": \"" + EscapeJson(e.target) + "\", \"staged\": \""
+                        + EscapeJson(e.staged) + "\", \"sha256\": \"" + EscapeJson(e.sha256) + "\" }");
+                }
+                File.WriteAllText(path, "{ \"files\": [\n" + string.Join(",\n", parts) + "\n] }\n");
             }
             catch (Exception ex)
             {
                 Log.LogWarning($"Failed to save update plan: {ex.Message}");
             }
+        }
+
+        private static string EscapeJson(string s)
+        {
+            if (s == null) return "";
+            return s.Replace("\\", "\\\\").Replace("\"", "\\\"");
         }
     }
 
@@ -573,9 +721,6 @@ namespace ValheimVN.Updater
         private static readonly Color GoldText = new Color(0.93f, 0.78f, 0.48f, 1f);
         private static readonly Color BodyText = new Color(0.94f, 0.91f, 0.85f, 1f);
         private static readonly Color DimText = new Color(0.72f, 0.70f, 0.64f, 1f);
-        private static readonly Color OkText = new Color(0.55f, 0.88f, 0.55f, 1f);
-        private static readonly Color WarnText = new Color(1f, 0.80f, 0.45f, 1f);
-        private static readonly Color ErrText = new Color(1f, 0.55f, 0.50f, 1f);
 
         private GameObject _root;
         private GameObject _panel;
@@ -702,7 +847,7 @@ namespace ValheimVN.Updater
             try
             {
                 if (!_built || _rowsText == null) return;
-                var sb = new System.Text.StringBuilder();
+                var sb = new StringBuilder();
                 foreach (UpdaterPlugin.ModUiState s in UpdaterPlugin.State.Mods.Values)
                 {
                     string status;
@@ -741,10 +886,11 @@ namespace ValheimVN.Updater
             catch { }
         }
 
+        // Returns the BORDER root: toggling it hides border + inner + children.
         private static GameObject MakeBox(Transform parent, Vector2 anchorMin, Vector2 anchorMax,
             Vector2 anchoredPos, Vector2 size)
         {
-            var border = new GameObject("Border");
+            var border = new GameObject("Box");
             border.transform.SetParent(parent, false);
             var brt = border.AddComponent<RectTransform>();
             brt.anchorMin = anchorMin; brt.anchorMax = anchorMax;
@@ -762,7 +908,7 @@ namespace ValheimVN.Updater
             irt.offsetMax = new Vector2(-2f, -2f);
             Image iimg = inner.AddComponent<Image>();
             iimg.color = PanelBg;
-            return inner;
+            return border;
         }
 
         private static Text MakeText(Transform parent, Font font, int size, Color color,
