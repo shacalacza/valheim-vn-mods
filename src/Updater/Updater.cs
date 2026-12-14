@@ -40,7 +40,7 @@ namespace ValheimVN.Updater
     {
         public const string PluginGuid = "dev.valheim-vn.updater";
         public const string PluginName = "ValheimVN Updater";
-        public const string PluginVersion = "1.1.1";
+        public const string PluginVersion = "1.1.2";
 
         private static ManualLogSource Log;
         private static ConfigEntry<bool> Enabled;
@@ -733,6 +733,10 @@ namespace ValheimVN.Updater
         private float _toastTimer;
         private bool _built;
         private bool _panelOpen;
+        private string _pendingTitle;
+        private string _pendingBody;
+        private static System.Reflection.MethodInfo _legacyGetKeyDown;
+        private static bool _legacyTried;
 
         private void Awake()
         {
@@ -749,9 +753,14 @@ namespace ValheimVN.Updater
                     if (Player.m_localPlayer == null) return; // dedicated server: never build
                     BuildUi();
                     _built = true;
+                    if (_pendingTitle != null)
+                    {
+                        string t = _pendingTitle, b = _pendingBody;
+                        _pendingTitle = null; _pendingBody = null;
+                        ShowToast(t, b);
+                    }
                 }
-                UnityEngine.InputSystem.Keyboard kb = UnityEngine.InputSystem.Keyboard.current;
-                if (kb != null && kb.f8Key.wasPressedThisFrame)
+                if (F8Pressed())
                 {
                     _panelOpen = !_panelOpen;
                     if (_panel != null) _panel.SetActive(_panelOpen);
@@ -774,11 +783,51 @@ namespace ValheimVN.Updater
             UpdaterPlugin.Toast.Show = null;
         }
 
+        private static bool F8Pressed()
+        {
+            try
+            {
+                UnityEngine.InputSystem.Keyboard kb = UnityEngine.InputSystem.Keyboard.current;
+                if (kb != null && kb.f8Key.wasPressedThisFrame) return true;
+            }
+            catch { }
+            try
+            {
+                if (!_legacyTried)
+                {
+                    _legacyTried = true;
+                    foreach (System.Reflection.Assembly asm in AppDomain.CurrentDomain.GetAssemblies())
+                    {
+                        System.Type t = asm.GetType("UnityEngine.Input");
+                        if (t == null) continue;
+                        _legacyGetKeyDown = t.GetMethod("GetKeyDown",
+                            new[] { typeof(KeyCode) });
+                        if (_legacyGetKeyDown != null) break;
+                    }
+                }
+                if (_legacyGetKeyDown != null)
+                {
+                    object r = _legacyGetKeyDown.Invoke(null, new object[] { KeyCode.F8 });
+                    if (r is bool b && b) return true;
+                }
+            }
+            catch { }
+            return false;
+        }
+
         private void ShowToast(string title, string body)
         {
             try
             {
-                if (!UpdaterPlugin.UiEnabled || !_built) return;
+                if (!UpdaterPlugin.UiEnabled) return;
+                if (!_built)
+                {
+                    // Fired while still in the menu (check runs at startup,
+                    // UI only exists once the player spawns): queue it.
+                    _pendingTitle = title;
+                    _pendingBody = body;
+                    return;
+                }
                 _toastTitle.text = title;
                 _toastBody.text = body;
                 _toast.SetActive(true);
