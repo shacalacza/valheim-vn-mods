@@ -40,12 +40,16 @@ namespace ValheimVN.Updater
     {
         public const string PluginGuid = "dev.valheim-vn.updater";
         public const string PluginName = "ValheimVN Updater";
-        public const string PluginVersion = "1.2.0";
+        public const string PluginVersion = "1.3.0";
 
         private static ManualLogSource Log;
         private static ConfigEntry<bool> Enabled;
         private static ConfigEntry<string> ManifestUrl;
         private static ConfigEntry<bool> ShowUi;
+        private static ConfigEntry<string> EnforceModeCfg;
+        private static ConfigEntry<int> ReportGraceSeconds;
+        private static ConfigEntry<bool> KickNoReportCfg;
+        private static ConfigEntry<bool> ReportToServer;
 
         private const int ManifestTimeoutSec = 15;
         private const int DownloadTimeoutSec = 120;
@@ -65,6 +69,14 @@ namespace ValheimVN.Updater
                 "URL of the update manifest (schema 1).");
             ShowUi = Config.Bind("General", "ShowUi", true,
                 "Hien thi thong bao va bang trang thai cap nhat (phim F8) trong game.");
+            EnforceModeCfg = Config.Bind("Enforcement", "EnforceMode", "Kick",
+                "Server-side enforcement for outdated clients: Off / Warn / Kick. Kick disconnects clients whose managed mods are staged or missing (they relaunch once to apply).");
+            ReportGraceSeconds = Config.Bind("Enforcement", "ReportGraceSeconds", 60,
+                "Seconds the server waits for a client's version report after connect before warning.");
+            KickNoReportCfg = Config.Bind("Enforcement", "KickNoReport", false,
+                "Also kick clients that never report (no updater installed). Default false: warn only.");
+            ReportToServer = Config.Bind("Enforcement", "ReportToServer", true,
+                "Report installed mod statuses to the server after each update check.");
 
             try { gameObject.AddComponent<UpdaterUI>(); }
             catch (Exception ex) { Log.LogWarning($"UI init failed: {ex.Message}"); }
@@ -305,6 +317,256 @@ namespace ValheimVN.Updater
         // Main flow
         // ------------------------------------------------------------------
 
+        // ------------------------------------------------------------------
+        // Version report + server enforcement (1.3.0)
+        //
+        // Client: after each check, the per-mod status is reported to the
+        // server over routed RPC once the player is in-world.
+        // Server: compares statuses (staged/missing = outdated) and, in
+        // Kick mode, sends a Vietnamese notice then disconnects the peer.
+        // Unknown/error states never kick (fail-open: a GitHub outage or a
+        // failed download must not lock players out). Clients without the
+        // updater never report; they are only kicked if KickNoReport is on.
+        // ------------------------------------------------------------------
+
+        private static bool _rpcReady;
+        private static string _pendingReport;
+        private static readonly Dictionary<long, DateTime> _peerFirstSeen = new Dictionary<long, DateTime>();
+        private static readonly HashSet<long> _peerReported = new HashSet<long>();
+        private static readonly HashSet<long> _noReportWarned = new HashSet<long>();
+        private static readonly Dictionary<long, float> _pendingKicks = new Dictionary<long, float>();
+        private static float _serverPollAt;
+
+        private void Update()
+        {
+            try
+            {
+                EnsureRpc();
+
+                if (_pendingReport != null && Player.m_localPlayer != null
+                    && ZNet.instance != null && !ZNet.instance.IsServer()
+                    && ZRoutedRpc.instance != null)
+                {
+                    ZRoutedRpc.instance.InvokeRoutedRPC(
+                        "ValheimVNUpdater_Report", new object[] { _pendingReport });
+                    Log.LogInfo("Reported mod versions to server.");
+                    _pendingReport = null;
+                }
+
+                if (ZNet.instance != null && ZNet.instance.IsServer())
+                    ServerPoll();
+            }
+            catch { }
+        }
+
+        private void EnsureRpc()
+        {
+            if (_rpcReady) return;
+            try
+            {
+                ZRoutedRpc rpc = ZRoutedRpc.instance;
+                if (rpc == null) return;
+                rpc.Register<string>("ValheimVNUpdater_Report", OnClientReport);
+                rpc.Register<string>("ValheimVNUpdater_Notice", OnServerNotice);
+                _rpcReady = true;
+                Log.LogInfo("Version-report RPC registered.");
+            }
+            catch (Exception ex)
+            {
+                Log.LogWarning($"RPC register failed: {ex.Message}");
+            }
+        }
+
+        private static void BuildReport()
+        {
+            try
+            {
+                if (ReportToServer == null || !ReportToServer.Value) return;
+                if (ZNet.instance != null && ZNet.instance.IsServer()) return;
+                var sb = new StringBuilder();
+                foreach (ModUiState s in State.Mods.Values)
+                {
+                    string st = s.Status == ModStatus.Current ? "current"
+                        : s.Status == ModStatus.Staged ? "staged"
+                        : s.Status == ModStatus.Error ? "error" : "unknown";
+                    if (sb.Length > 0) sb.Append(';');
+                    sb.Append(s.Guid).Append('|').Append(st).Append('|').Append(s.Version ?? "");
+                }
+                if (sb.Length > 0) _pendingReport = sb.ToString();
+            }
+            catch { }
+        }
+
+        private static string EnforceMode()
+        {
+            try
+            {
+                string m = EnforceModeCfg != null ? EnforceModeCfg.Value : "Kick";
+                if (string.Equals(m, "Off", StringComparison.OrdinalIgnoreCase)) return "Off";
+                if (string.Equals(m, "Warn", StringComparison.OrdinalIgnoreCase)) return "Warn";
+                return "Kick";
+            }
+            catch { return "Kick"; }
+        }
+
+        private static int GraceSeconds()
+        {
+            try { return ReportGraceSeconds != null ? Math.Max(5, ReportGraceSeconds.Value) : 60; }
+            catch { return 60; }
+        }
+
+        private static void OnClientReport(long senderPeerId, string payload)
+        {
+            try
+            {
+                if (ZNet.instance == null || !ZNet.instance.IsServer()) return;
+                _peerReported.Add(senderPeerId);
+                ZNetPeer peer = null;
+                try { peer = ZNet.instance.GetPeer(senderPeerId); } catch { }
+                string who = peer != null && !string.IsNullOrEmpty(peer.m_playerName)
+                    ? peer.m_playerName : ("peer " + senderPeerId);
+
+                var outdated = new List<string>();
+                var uncertain = new List<string>();
+                if (!string.IsNullOrEmpty(payload))
+                {
+                    foreach (string entry in payload.Split(';'))
+                    {
+                        string[] parts = entry.Split('|');
+                        if (parts.Length < 2) continue;
+                        string guid = parts[0], status = parts[1];
+                        if (status == "staged" || status == "missing") outdated.Add(guid);
+                        else if (status != "current") uncertain.Add(guid);
+                    }
+                }
+
+                if (outdated.Count == 0)
+                {
+                    Log.LogInfo($"[Enforce] {who}: mods current"
+                        + (uncertain.Count > 0 ? $" (uncertain: {string.Join(",", uncertain.ToArray())})" : "") + ".");
+                    return;
+                }
+
+                string list = string.Join(", ", outdated.ToArray());
+                string mode = EnforceMode();
+                if (mode == "Off")
+                {
+                    Log.LogInfo($"[Enforce] {who}: outdated ignored (Off): {list}");
+                    return;
+                }
+                if (mode == "Warn")
+                {
+                    Log.LogWarning($"[Enforce] {who}: outdated mods (warn only): {list}");
+                    return;
+                }
+                Log.LogWarning($"[Enforce] {who}: outdated mods, kicking: {list}");
+                SendNotice(senderPeerId,
+                    "Mod chưa cập nhật: " + list + ". Hãy đóng game và mở lại để áp dụng bản cập nhật, rồi vào lại server.");
+                _pendingKicks[senderPeerId] = Time.realtimeSinceStartup + 5f;
+            }
+            catch (Exception ex)
+            {
+                Log.LogWarning($"[Enforce] report handling failed: {ex.Message}");
+            }
+        }
+
+        private static void OnServerNotice(long senderPeerId, string text)
+        {
+            try
+            {
+                if (ZNet.instance != null && ZNet.instance.IsServer()) return;
+                Toast.Show?.Invoke("Máy chủ yêu cầu cập nhật", text);
+                Log.LogWarning("Server notice: " + text);
+            }
+            catch { }
+        }
+
+        private static void SendNotice(long peerId, string text)
+        {
+            try
+            {
+                if (ZRoutedRpc.instance == null) return;
+                ZRoutedRpc.instance.InvokeRoutedRPC(peerId, "ValheimVNUpdater_Notice", new object[] { text });
+            }
+            catch { }
+        }
+
+        private static void ServerPoll()
+        {
+            float now = Time.realtimeSinceStartup;
+            if (now < _serverPollAt) return;
+            _serverPollAt = now + 1f;
+
+            List<ZNetPeer> peers;
+            try { peers = ZNet.instance.GetPeers(); }
+            catch { return; }
+            if (peers == null) return;
+
+            var alive = new HashSet<long>();
+            string mode = EnforceMode();
+            foreach (ZNetPeer peer in peers)
+            {
+                if (peer == null) continue;
+                alive.Add(peer.m_uid);
+                if (!_peerFirstSeen.ContainsKey(peer.m_uid))
+                    _peerFirstSeen[peer.m_uid] = DateTime.Now;
+
+                if (mode == "Off" || _peerReported.Contains(peer.m_uid)) continue;
+                double age = (DateTime.Now - _peerFirstSeen[peer.m_uid]).TotalSeconds;
+                if (age <= GraceSeconds()) continue;
+
+                string who = !string.IsNullOrEmpty(peer.m_playerName) ? peer.m_playerName : ("peer " + peer.m_uid);
+                bool kickNoReport = false;
+                try { kickNoReport = KickNoReportCfg != null && KickNoReportCfg.Value; } catch { }
+                if (mode == "Kick" && kickNoReport)
+                {
+                    Log.LogWarning($"[Enforce] {who}: no version report within grace; kicking.");
+                    SendNotice(peer.m_uid,
+                        "Chưa nhận được báo cáo phiên bản mod. Hãy đóng game và mở lại (Updater sẽ tự kiểm tra cập nhật), rồi vào lại server.");
+                    _pendingKicks[peer.m_uid] = now + 5f;
+                    _peerReported.Add(peer.m_uid); // avoid repeated notices
+                }
+                else if (_noReportWarned.Add(peer.m_uid))
+                {
+                    Log.LogWarning($"[Enforce] {who}: no version report yet (grace {GraceSeconds()}s passed).");
+                }
+            }
+
+            // Cleanup departed peers.
+            var gone = new List<long>();
+            foreach (long id in _peerFirstSeen.Keys)
+                if (!alive.Contains(id)) gone.Add(id);
+            foreach (long id in gone)
+            {
+                _peerFirstSeen.Remove(id);
+                _peerReported.Remove(id);
+                _noReportWarned.Remove(id);
+                _pendingKicks.Remove(id);
+            }
+
+            // Execute due kicks.
+            var due = new List<long>();
+            foreach (KeyValuePair<long, float> kv in _pendingKicks)
+                if (now >= kv.Value) due.Add(kv.Key);
+            foreach (long id in due)
+            {
+                _pendingKicks.Remove(id);
+                try
+                {
+                    ZNetPeer peer = ZNet.instance.GetPeer(id);
+                    if (peer != null)
+                    {
+                        Log.LogWarning($"[Enforce] disconnecting outdated peer {id}.");
+                        ZNet.instance.Disconnect(peer);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Log.LogWarning($"[Enforce] disconnect failed for peer {id}: {ex.Message}");
+                }
+            }
+        }
+
         private static IEnumerator RunCheck()
         {
             if (_checking) yield break;
@@ -418,6 +680,8 @@ namespace ValheimVN.Updater
             {
                 Log.LogInfo($"UpToDate: all {upToDateCount} managed file(s) current.");
             }
+
+            BuildReport();
         }
 
         private static void MaybeShowAppliedToast()
