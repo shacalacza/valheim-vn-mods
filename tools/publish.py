@@ -19,13 +19,15 @@ MODS = [
     {
         "guid": "dev.valheim-vn.personal-chest-ignore",
         "version": "1.1.0",
+        "changelog": "Rương riêng tư được bảo vệ hoàn toàn khỏi terminal và tự động hoá.",
         "dll": BASE + r"\PCI-1.1.0\bin\Release\netstandard2.1\PersonalChestIgnore.dll",
         "target": "BepInEx/plugins/PersonalChestIgnore/PersonalChestIgnore.dll",
         "asset": "PersonalChestIgnore.dll",
     },
     {
         "guid": "dev.valheim-vn.updater",
-        "version": "1.3.2",
+        "version": "1.3.3",
+        "changelog": "Bảng cập nhật tiếng Việt với ghi chú phiên bản ngắn gọn.",
         "dll": BASE + r"\ValheimVNUpdater\Updater\bin\Release\netstandard2.1\ValheimVN.Updater.dll",
         "target": "BepInEx/plugins/ValheimVNUpdater/ValheimVN.Updater.dll",
         "asset": "ValheimVN.Updater.dll",
@@ -33,6 +35,7 @@ MODS = [
     {
         "guid": "dev.valheim-vn.updater.patcher",
         "version": "1.0.0",
+        "changelog": "Áp dụng cập nhật an toàn khi khởi động game.",
         "dll": BASE + r"\ValheimVNUpdater\Swapper\bin\Release\netstandard2.1\ValheimVNUpdater.Patcher.dll",
         "target": "BepInEx/patchers/ValheimVNUpdater.Patcher.dll",
         "asset": "ValheimVNUpdater.Patcher.dll",
@@ -85,6 +88,7 @@ for m in MODS:
     entries[m["guid"]] = {
         "guid": m["guid"],
         "version": m["version"],
+        "changelog": m.get("changelog", ""),
         "files": [{
             "path": m["target"],
             "sha256": sha,
