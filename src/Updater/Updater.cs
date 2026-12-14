@@ -40,7 +40,7 @@ namespace ValheimVN.Updater
     {
         public const string PluginGuid = "dev.valheim-vn.updater";
         public const string PluginName = "ValheimVN Updater";
-        public const string PluginVersion = "1.3.0";
+        public const string PluginVersion = "1.3.1";
 
         private static ManualLogSource Log;
         private static ConfigEntry<bool> Enabled;
@@ -147,6 +147,10 @@ namespace ValheimVN.Updater
         {
             public static Action<string, string> Show; // (title, body)
         }
+
+        // Opens the status panel automatically (staged updates / server
+        // enforcement notices). Argument is an optional notice text.
+        internal static Action<string> UiOpenPanel;
 
         // ------------------------------------------------------------------
         // Manifest / plan data (hand-parsed; see ParseManifest)
@@ -476,6 +480,7 @@ namespace ValheimVN.Updater
             {
                 if (ZNet.instance != null && ZNet.instance.IsServer()) return;
                 Toast.Show?.Invoke("Máy chủ yêu cầu cập nhật", text);
+                UiOpenPanel?.Invoke(text);
                 Log.LogWarning("Server notice: " + text);
             }
             catch { }
@@ -674,6 +679,7 @@ namespace ValheimVN.Updater
                     string names = string.Join(", ", stagedMods.ToArray());
                     Toast.Show?.Invoke("Có bản cập nhật mới",
                         names + " đã sẵn sàng. Khởi động lại game để áp dụng.");
+                    UiOpenPanel?.Invoke(names + " đã sẵn sàng. Hãy đóng game và mở lại để áp dụng.");
                 }
             }
             else
@@ -992,6 +998,9 @@ namespace ValheimVN.Updater
         private Text _footerText;
         private bool _built;
         private bool _panelOpen;
+        private Text _noticeText;
+        private bool _pendingOpen;
+        private string _pendingNotice;
         private string _pendingTitle;
         private string _pendingBody;
         private static System.Reflection.MethodInfo _legacyGetKeyDown;
@@ -1000,6 +1009,7 @@ namespace ValheimVN.Updater
         private void Awake()
         {
             UpdaterPlugin.Toast.Show = ShowToast;
+            UpdaterPlugin.UiOpenPanel = OpenPanelAuto;
         }
 
         private void Update()
@@ -1024,6 +1034,13 @@ namespace ValheimVN.Updater
                         return; // Jotunn GUI canvas not ready yet; retry next frame
                     BuildPanel();
                     _built = true;
+                    if (_pendingOpen)
+                    {
+                        _pendingOpen = false;
+                        string n = _pendingNotice;
+                        _pendingNotice = null;
+                        DoOpenPanel(n);
+                    }
                     return;
                 }
 
@@ -1031,6 +1048,7 @@ namespace ValheimVN.Updater
                 {
                     _panelOpen = !_panelOpen;
                     if (_panel != null) _panel.SetActive(_panelOpen);
+                    if (!_panelOpen && _noticeText != null) _noticeText.gameObject.SetActive(false);
                     try { Jotunn.Managers.GUIManager.BlockInput(_panelOpen); } catch { }
                     if (_panelOpen) RefreshPanel();
                 }
@@ -1042,10 +1060,39 @@ namespace ValheimVN.Updater
         {
             UpdaterPlugin.State.Changed -= RefreshPanel;
             UpdaterPlugin.Toast.Show = null;
+            UpdaterPlugin.UiOpenPanel = null;
             if (_panelOpen)
             {
                 try { Jotunn.Managers.GUIManager.BlockInput(false); } catch { }
             }
+        }
+
+        private void OpenPanelAuto(string notice)
+        {
+            try
+            {
+                if (!_built)
+                {
+                    _pendingOpen = true;
+                    _pendingNotice = notice;
+                    return;
+                }
+                DoOpenPanel(notice);
+            }
+            catch { }
+        }
+
+        private void DoOpenPanel(string notice)
+        {
+            if (_noticeText != null)
+            {
+                _noticeText.gameObject.SetActive(!string.IsNullOrEmpty(notice));
+                _noticeText.text = notice ?? "";
+            }
+            _panelOpen = true;
+            if (_panel != null) _panel.SetActive(true);
+            try { Jotunn.Managers.GUIManager.BlockInput(true); } catch { }
+            RefreshPanel();
         }
 
         private void ShowToast(string title, string body)
@@ -1124,9 +1171,16 @@ namespace ValheimVN.Updater
                 new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -62f),
                 averia, 15, DimText, true, OutlineBlack, 430f, 24f, false);
 
+            GameObject notice = Jotunn.Managers.GUIManager.Instance.CreateText("", _panel.transform,
+                new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -92f),
+                averiaBold, 16, new Color(1f, 0.80f, 0.45f, 1f), true, OutlineBlack, 412f, 44f, true);
+            _noticeText = notice.GetComponent<Text>();
+            _noticeText.horizontalOverflow = HorizontalWrapMode.Wrap;
+            notice.SetActive(false);
+
             GameObject rows = Jotunn.Managers.GUIManager.Instance.CreateText("", _panel.transform,
-                new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -86f),
-                averia, 17, BodyText, true, OutlineBlack, 422f, 190f, true);
+                new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -140f),
+                averia, 17, BodyText, true, OutlineBlack, 422f, 150f, true);
             _rowsText = rows.GetComponent<Text>();
 
             GameObject checkBtn = Jotunn.Managers.GUIManager.Instance.CreateButton("Kiểm tra cập nhật", _panel.transform,
